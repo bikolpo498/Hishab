@@ -55,7 +55,8 @@ button{cursor:pointer}
 .sync{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);background:var(--surface);border:1px solid var(--line);border-radius:99px;padding:3px 10px;white-space:nowrap}
 .sync i{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}
 .sync[data-s="synced"] i{background:var(--inc)} .sync[data-s="syncing"] i{background:var(--trf)}
-.sync[data-s="error"] i,.sync[data-s="quota"] i,.sync[data-s="slow"] i{background:var(--exp)}
+.sync[data-s="reauth"]{cursor:pointer;border-color:var(--exp)}
+.sync[data-s="reauth"] i,.sync[data-s="error"] i,.sync[data-s="quota"] i,.sync[data-s="slow"] i{background:var(--exp)}
 
 /* cards */
 .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
@@ -254,12 +255,12 @@ let DL={save:async({filename,data})=>{
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;
   document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
   return{status:'saved'};}};
-const STATUS={local:'শুধু এই ডিভাইসে',syncing:'সিঙ্ক হচ্ছে…',synced:'ক্লাউডে সংরক্ষিত',slow:'সিঙ্ক করা যাচ্ছে না',error:'সিঙ্ক ব্যর্থ',quota:'ক্লাউড স্টোরেজ ভরে গেছে'};
+const STATUS={local:'শুধু এই ডিভাইসে',syncing:'সিঙ্ক হচ্ছে…',synced:'গুগল ড্রাইভে সংরক্ষিত',reauth:'গুগল সংযোগ নবায়ন করুন',slow:'সিঙ্ক করা যাচ্ছে না',error:'সিঙ্ক ব্যর্থ',quota:'ক্লাউড স্টোরেজ ভরে গেছে'};
 function renderStatus(){const el=$('#sync');el.dataset.s=Sync.status;el.lastElementChild.textContent=STATUS[Sync.status];}
 const Sync={status:'local',cfgRef:null,txCol:null,loaded:{tx:false,cfg:false},q:new Set(),cfgDirty:false,busy:false,
   setStatus(s){this.status=s;renderStatus();},
-  push(id){if(!this.txCol)return;this.q.add(id);this.run();},
-  pushCfg(){if(!this.cfgRef)return;this.cfgDirty=true;this.run();},
+  push(id){if(!this.txCol){Drive.schedule();return;}this.q.add(id);this.run();},
+  pushCfg(){if(!this.cfgRef){Drive.schedule();return;}this.cfgDirty=true;this.run();},
   async write(fn){
     for(let i=0;i<5;i++){
       try{await fn();return;}catch(e){const c=e&&e.code;if(c==='unavailable'||c==='resource_exhausted'){await sleep(1200*(i+1));continue;}throw e;}
@@ -283,6 +284,123 @@ const Sync={status:'local',cfgRef:null,txCol:null,loaded:{tx:false,cfg:false},q:
     this.busy=false;
     if(this.cfgDirty||this.q.size)setTimeout(()=>this.run(),50);
   }};
+
+/* ---------- google drive sync ---------- */
+const GD_KEY='hisab.gd';
+const GD=(()=>{const d={clientId:'',connected:false,fileId:'',last:0};try{return Object.assign(d,JSON.parse(localStorage.getItem(GD_KEY)||'{}'));}catch(e){return d;}})();
+const gdSave=()=>{try{localStorage.setItem(GD_KEY,JSON.stringify(GD));}catch(e){}};
+const GD_FILE='hisab-sync.json';
+const fmtTime=ms=>{const d=new Date(ms);return d.getDate()+' '+BN_M[d.getMonth()]+', '+pad(d.getHours())+':'+pad(d.getMinutes());};
+const Drive={token:null,exp:0,timer:null,busy:false,again:false,
+  loadLib(){
+    if(window.google&&google.accounts&&google.accounts.oauth2)return Promise.resolve();
+    return new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;s.onload=()=>res();s.onerror=()=>rej(new Error('gsi'));document.head.appendChild(s);});
+  },
+  async auth(prompt){
+    await this.loadLib();
+    return new Promise(res=>{
+      let done=false;const fin=v=>{if(!done){done=true;res(v);}};
+      setTimeout(()=>fin(false),25000);
+      const tc=google.accounts.oauth2.initTokenClient({client_id:GD.clientId,scope:'https://www.googleapis.com/auth/drive.file',
+        callback:r=>{if(r&&r.access_token){this.token=r.access_token;this.exp=Date.now()+((+r.expires_in||3600)*1000)-60000;fin(true);}else fin(false);},
+        error_callback:()=>fin(false)});
+      tc.requestAccessToken({prompt});
+    });
+  },
+  async api(url,opt){
+    opt=opt||{};
+    if(!this.token||Date.now()>this.exp){if(!(await this.auth('')))throw{reauth:true};}
+    const r=await fetch(url,Object.assign({},opt,{headers:Object.assign({Authorization:'Bearer '+this.token},opt.headers||{})}));
+    if(r.status===401){this.token=null;throw{reauth:true};}
+    if(!r.ok)throw{http:r.status};
+    return r;
+  },
+  async find(){
+    if(GD.fileId)return GD.fileId;
+    const q=encodeURIComponent("name='"+GD_FILE+"' and trashed=false");
+    const j=await(await this.api('https://www.googleapis.com/drive/v3/files?q='+q+'&fields=files(id)&orderBy=modifiedTime%20desc&spaces=drive')).json();
+    return j.files&&j.files[0]?j.files[0].id:'';
+  },
+  payload(){return JSON.stringify({app:'hisab-tracker',kind:'sync',version:2,savedAt:new Date().toISOString(),config:S.config,tx:Object.values(S.tx)});},
+  async upload(id){
+    const json=this.payload();
+    if(id){await this.api('https://www.googleapis.com/upload/drive/v3/files/'+id+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'application/json; charset=UTF-8'},body:json});return id;}
+    const bd='hisab'+Date.now();
+    const body='--'+bd+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify({name:GD_FILE,mimeType:'application/json'})+'\r\n--'+bd+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+json+'\r\n--'+bd+'--';
+    const j=await(await this.api('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+bd},body})).json();
+    GD.fileId=j.id;gdSave();return j.id;
+  },
+  schedule(ms){
+    if(!GD.connected||!GD.clientId)return;
+    clearTimeout(this.timer);this.timer=setTimeout(()=>this.sync(),ms==null?4000:ms);
+  },
+  async sync(){
+    if(!GD.connected||!GD.clientId)return;
+    if(this.busy){this.again=true;return;}
+    this.busy=true;Sync.setStatus('syncing');
+    try{
+      let id=await this.find(),remote=null;
+      if(id){
+        try{remote=await(await this.api('https://www.googleapis.com/drive/v3/files/'+id+'?alt=media')).json();}
+        catch(e){if(e&&e.http===404){GD.fileId='';gdSave();id='';}else throw e;}
+      }
+      let changed=false,needUp=!remote;
+      if(remote&&Array.isArray(remote.tx)){
+        const rm={};
+        remote.tx.forEach(r=>{if(!r||!r.id)return;rm[r.id]=r;const l=S.tx[r.id];if(!l||(r.updatedAt||0)>(l.updatedAt||0)){S.tx[r.id]=r;changed=true;}});
+        for(const k in S.tx){const rr=rm[k];if(!rr||(S.tx[k].updatedAt||0)>(rr.updatedAt||0))needUp=true;}
+        const rc=remote.config;
+        if(rc&&(rc.updatedAt||0)>(S.config.updatedAt||0)){S.config=normCfg(rc);changed=true;}
+        else if((S.config.updatedAt||0)>((rc&&rc.updatedAt)||0))needUp=true;
+      }else if(remote)needUp=true;
+      if(changed){persist();render();}
+      if(needUp)await this.upload(id);
+      GD.last=Date.now();gdSave();Sync.setStatus('synced');
+      const el=$('#gd-last');if(el)el.textContent=fmtTime(GD.last);
+    }catch(e){
+      if(e&&e.reauth)Sync.setStatus('reauth');
+      else{Sync.setStatus(navigator.onLine?'error':'slow');setTimeout(()=>this.schedule(0),60000);}
+    }
+    this.busy=false;
+    if(this.again){this.again=false;this.schedule(500);}
+  },
+  async connect(){
+    if(!GD.clientId)return;
+    Sync.setStatus('syncing');
+    let ok=false;try{ok=await this.auth('');}catch(e){toast('গুগলের স্ক্রিপ্ট লোড হয়নি। ইন্টারনেট দেখুন।');Sync.setStatus('local');return;}
+    if(!ok){Sync.setStatus('local');toast('সংযোগ হয়নি। আবার চেষ্টা করুন।');return;}
+    GD.connected=true;gdSave();toast('গুগল ড্রাইভে সংযুক্ত হয়েছে');render();this.sync();
+  },
+  async reconnect(){
+    Sync.setStatus('syncing');
+    let ok=false;try{ok=await this.auth('');}catch(e){}
+    if(ok)this.sync();else{Sync.setStatus('reauth');toast('সংযোগ নবায়ন হয়নি। আবার চাপুন।');}
+  },
+  disconnect(){
+    try{if(this.token&&window.google)google.accounts.oauth2.revoke(this.token,()=>{});}catch(e){}
+    this.token=null;GD.connected=false;GD.fileId='';GD.last=0;gdSave();Sync.setStatus('local');render();toast('সংযোগ বিচ্ছিন্ন হয়েছে');
+  }};
+function driveBlock(){
+  let h='<div class="sec"><span>গুগল ড্রাইভ সিঙ্ক</span></div><div class="card"><div class="actions" style="padding-bottom:6px">';
+  if(GD.connected){
+    h+=`<p class="hint" style="margin:0">সংযুক্ত আছে। শেষ সিঙ্ক: <b id="gd-last">${GD.last?fmtTime(GD.last):'এখনও হয়নি'}</b><br>আপনার ড্রাইভে <b>${GD_FILE}</b> নামে ফাইলে হিসাব নিজে নিজে জমা হয়। নতুন ফোনে একই গুগল অ্যাকাউন্টে সংযুক্ত হলে সব ফিরে আসবে।</p>
+    <button class="btn" data-act="gd-sync">এখনই সিঙ্ক করুন</button><button class="btn" data-act="gd-disc">সংযোগ বিচ্ছিন্ন করুন</button>`;
+  }else if(GD.clientId){
+    h+=`<p class="hint" style="margin:0">গুগল অ্যাকাউন্টে সংযুক্ত হলে হিসাব নিজে নিজে আপনার গুগল ড্রাইভে জমা হবে।</p>
+    <button class="btn pri" data-act="gd-connect">গুগল অ্যাকাউন্টে সংযুক্ত হন</button><button class="btn sm" data-act="gd-clear">Client ID বদলান</button>`;
+  }else{
+    h+=`<p class="hint" style="margin:0">গুগল ড্রাইভে অটো ব্যাকআপ চালু করতে একবার গুগল ক্লাউডে একটা Client ID বানাতে হয় (ফ্রি, প্রায় ১০ মিনিট, কম্পিউটারে করা সহজ)।</p>
+    <details class="hint"><summary style="cursor:pointer;color:var(--accent)">Client ID বানানোর ধাপ</summary><ol style="padding-left:20px;margin:8px 0 0">
+    <li>console.cloud.google.com খুলে গুগল অ্যাকাউন্টে লগইন করুন, নতুন Project বানান (নাম: hisab)।</li>
+    <li>APIs &amp; Services → Library থেকে "Google Drive API" খুঁজে Enable করুন।</li>
+    <li>Google Auth Platform (বা OAuth consent screen) → Get started: অ্যাপের নাম hisab, নিজের ইমেইল, Audience: External। শেষে Audience পেজে "Publish app" দিন (In production)।</li>
+    <li>Clients (বা Credentials) → Create client (Create credentials → OAuth client ID) → Application type: Web application।</li>
+    <li>Authorized JavaScript origins-এ <b>${esc(location.origin)}</b> যোগ করুন (শেষে স্ল্যাশ বা /Hishab দেবেন না)। Create চাপুন।</li>
+    <li>যে Client ID পাবেন (…apps.googleusercontent.com) কপি করে নিচের ঘরে বসান।</li></ol></details>
+    <input type="text" id="gd-id" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" aria-label="Google Client ID"><button class="btn pri" data-act="gd-save-id">সংরক্ষণ করুন</button>`;
+  }
+  return h+'</div></div>';
+}
 async function initCloud(){
   try{
     if(!window.claude||!window.claude.use)return;
@@ -416,7 +534,8 @@ function viewSettings(){
   h+=`<div class="fr" style="grid-template-columns:minmax(0,1fr) auto"><input type="text" id="nw" placeholder="নতুন ওয়ালেটের নাম"><button class="btn sm" data-act="addw">যোগ করুন</button></div><p class="hint">শুরুর ব্যালেন্স হলো হিসাব শুরুর দিনে ওয়ালেটে থাকা টাকা। নাম বদলালে আগের লেনদেন ঠিকই থাকবে।</p></div>`;
   const catBlock=(title,key,prefix)=>`<div class="sec"><span>${title}</span></div><div class="card set">`+c[key].map(k=>`<div class="fr c"><input type="text" value="${esc(k.name)}" data-cn="${key}:${esc(k.id)}" aria-label="ক্যাটেগরির নাম"><button class="x" data-cdel="${key}:${esc(k.id)}" ${used(k.id)?'disabled title="লেনদেন আছে, তাই মোছা যাবে না"':''} aria-label="ক্যাটেগরি মুছুন">×</button></div>`).join('')+`<div class="fr" style="grid-template-columns:minmax(0,1fr) auto"><input type="text" id="nc-${key}" placeholder="নতুন ক্যাটেগরি"><button class="btn sm" data-addc="${key}:${prefix}">যোগ করুন</button></div></div>`;
   h+=catBlock('ব্যয়ের ক্যাটেগরি','expCats','e')+catBlock('আয়ের ক্যাটেগরি','incCats','i');
-  h+=`<div class="sec"><span>ব্যাকআপ</span></div><div class="card"><p class="hint" style="margin:12px 16px 0">${false?'':'এই অ্যাপে হিসাব শুধু এই ডিভাইসের ব্রাউজারে আছে। ব্রাউজারের ডেটা মুছলে হিসাব হারাতে পারে, তাই নিয়মিত ব্যাকআপ নিন।'}</p>`;
+  h+=driveBlock();
+  h+=`<div class="sec"><span>ব্যাকআপ</span></div><div class="card"><p class="hint" style="margin:12px 16px 0">${GD.connected?'আপনার হিসাব গুগল ড্রাইভেও জমা হচ্ছে। তবুও মাঝে মাঝে ফাইলে ব্যাকআপ নিয়ে রাখুন।':'এই অ্যাপে হিসাব শুধু এই ডিভাইসের ব্রাউজারে আছে। ব্রাউজারের ডেটা মুছলে হিসাব হারাতে পারে, তাই নিয়মিত ব্যাকআপ নিন।'}</p>`;
   if(ui.restoreMsg)h+=`<p class="note">${esc(ui.restoreMsg)}</p>`;
   if(ui.restore){const r=ui.restore;h+=`<div class="note"><b>ব্যাকআপে আছে:</b> ${r.tx.length}টি লেনদেন, ${r.config.wallets.length}টি ওয়ালেট।<br>ফিরিয়ে আনলে এখনকার সব হিসাব এই ব্যাকআপ দিয়ে বদলে যাবে।<div class="sh-f"><button class="btn dng" data-act="rst-yes">হ্যাঁ, ফিরিয়ে আনুন</button><button class="btn" data-act="rst-no">বাতিল</button></div></div>`;}
   h+=`<div class="actions">`;
@@ -557,6 +676,11 @@ document.addEventListener('click',e=>{
     case'bk-json':saveFile('hisab-backup-'+stamp()+'.json',JSON.stringify(backupObj(),null,1));break;
     case'bk-xlsx':exportXlsx();break;
     case'bk-copy':{const txt=JSON.stringify(backupObj());(navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>toast('ব্যাকআপ কপি হয়েছে। কোথাও পেস্ট করে রাখুন।')).catch(()=>{ui.restoreMsg='কপি করা যায়নি। নতুন ব্রাউজার ট্যাবে খুলে আবার চেষ্টা করুন।';render();});break;}
+    case'gd-save-id':{const v=($('#gd-id').value||'').trim();if(!/\.apps\.googleusercontent\.com$/.test(v)){toast('Client ID ঠিক নয়। শেষে .apps.googleusercontent.com থাকতে হবে।');break;}GD.clientId=v;gdSave();render();break;}
+    case'gd-clear':GD.clientId='';gdSave();render();break;
+    case'gd-connect':Drive.connect();break;
+    case'gd-sync':Drive.sync();toast('সিঙ্ক শুরু হয়েছে');break;
+    case'gd-disc':Drive.disconnect();break;
     case'rst-pick':ui.restoreMsg='';$('#pick').value='';$('#pick').click();break;
     case'rst-no':ui.restore=null;render();break;
     case'rst-yes':{const b=ui.restore;ui.restore=null;ui.restoreMsg='';applyRestore(b);render();toast('ব্যাকআপ থেকে ফিরিয়ে আনা হয়েছে');break;}
@@ -593,6 +717,9 @@ $('#pick').addEventListener('change',async e=>{
 });
 
 renderStatus();render();
+$('#sync').addEventListener('click',()=>{if(Sync.status==='reauth'&&GD.clientId)Drive.reconnect();});
+window.addEventListener('online',()=>Drive.schedule(1000));
+if(GD.connected&&GD.clientId){Sync.setStatus('syncing');Drive.auth('').then(ok=>ok?Drive.sync():Sync.setStatus('reauth')).catch(()=>Sync.setStatus('slow'));}
 if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').catch(()=>{});});}
 })();
 </script>
