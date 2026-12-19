@@ -237,7 +237,7 @@ function balances(){
   live().forEach(t=>{
     if(t.type==='i'&&t.wallet in b)b[t.wallet]+=t.amount;
     else if(t.type==='e'&&t.wallet in b)b[t.wallet]-=t.amount;
-    else if(t.type==='t'){if(t.wallet in b)b[t.wallet]-=t.amount;if(t.to in b)b[t.to]+=t.amount;}
+    else if(t.type==='t'){if(t.wallet in b)b[t.wallet]-=t.amount+(+t.fee||0);if(t.to in b)b[t.to]+=t.amount;}
   });
   return b;
 }
@@ -486,7 +486,7 @@ function renderNav(){
 }
 function txRow(t){
   const title=t.type==='t'?'ট্রান্সফার':cName(t);
-  const sub=t.type==='t'?wName(t.wallet)+' → '+wName(t.to)+(t.desc?' · '+t.desc:''):(t.desc?t.desc+' · ':'')+wName(t.wallet);
+  const sub=t.type==='t'?wName(t.wallet)+' → '+wName(t.to)+(t.fee>0?' · চার্জ '+money(t.fee):'')+(t.desc?' · '+t.desc:''):(t.desc?t.desc+' · ':'')+wName(t.wallet);
   const sign=t.type==='i'?'+':t.type==='e'?'-':'';
   return `<li><button class="tx t-${t.type}" data-edit="${esc(t.id)}"><span class="ic">${svg(t.type)}</span><span class="m"><b>${esc(title)}</b><small>${esc(sub)}</small></span><span class="a num">${sign}${money(t.amount)}</span></button></li>`;
 }
@@ -583,15 +583,20 @@ function openSheet(id){
   const l=lastW(),w=S.config.wallets;const first=w[0]?w[0].id:'';
   if(id&&S.tx[id]&&!S.tx[id].deleted){
     const t=S.tx[id];
-    SH={mode:'edit',id,type:t.type,err:'',del:false,v:{amount:String(t.amount),cat:t.cat||'',wallet:t.wallet||'',to:t.to||'',desc:t.desc||'',date:t.date,dateEdited:true}};
+    SH={mode:'edit',id,type:t.type,err:'',del:false,v:{amount:String(t.amount),cat:t.cat||'',wallet:t.wallet||'',to:t.to||'',desc:t.desc||'',fee:t.fee?String(t.fee):'',feeEdited:true,date:t.date,dateEdited:true}};
   }else{
-    SH={mode:'add',id:null,type:'e',err:'',del:false,v:{amount:'',cat:'',wallet:l.e||first,to:l.tt||'',desc:'',date:todayStr(),dateEdited:false}};
+    SH={mode:'add',id:null,type:'e',err:'',del:false,v:{amount:'',cat:'',wallet:l.e||first,to:l.tt||'',desc:'',fee:'',feeEdited:false,date:todayStr(),dateEdited:false}};
   }
   drawSheet();$('#bd').hidden=false;
   setTimeout(()=>{const a=$('#f-amt');if(a)a.focus();},30);
 }
 function closeSheet(){$('#bd').hidden=true;SH=null;}
 function opts(list,sel,ph){return(ph?`<option value="">${ph}</option>`:'')+list.map(o=>`<option value="${esc(o.id)}" ${o.id===sel?'selected':''}>${esc(o.name)}</option>`).join('');}
+const wKind=id=>{const w=S.config.wallets.find(w=>w.id===id);if(!w)return'';const n=String(w.name).toLowerCase();if(/bkash|bikash|বিকাশ/.test(n))return'bkash';if(/nogod|nagad|নগদ/.test(n))return'nagad';if(/cash|ক্যাশ/.test(n))return'cash';if(/ibbl|sibl|bank|ব্যাংক/.test(n))return'bank';return'';};
+function autoFee(v){const a=parseAmt(v.amount);if(!(a>0))return null;const f=wKind(v.wallet),t=wKind(v.to);let x=null;
+  if(f==='bkash'&&t==='cash')x=a*18.5/1000;else if(f==='nagad'&&t==='cash')x=a*15/1000;else if(f==='bank')x=10;
+  return x==null?null:Math.round(x*100)/100;}
+function applyAutoFee(){if(!SH||SH.type!=='t'||SH.v.feeEdited)return;const f=autoFee(SH.v);SH.v.fee=f==null?'':String(f);const el=$('#f-fee');if(el)el.value=SH.v.fee;}
 function drawSheet(){
   const s=SH,v=s.v,c=S.config,isT=s.type==='t';
   const cats=s.type==='i'?c.incCats:c.expCats;
@@ -604,6 +609,7 @@ function drawSheet(){
   ${isT?'':`<label class="fld"><span>ক্যাটেগরি</span><select id="f-cat">${opts(cats,v.cat,'বেছে নিন')}</select></label>`}
   <div class="${isT?'two':''}"><label class="fld"><span>${wl}</span><select id="f-wal">${opts(c.wallets,v.wallet,'বেছে নিন')}</select></label>
   ${isT?`<label class="fld"><span>যে ওয়ালেটে</span><select id="f-to">${opts(c.wallets,v.to,'বেছে নিন')}</select></label>`:''}</div>
+  ${isT?`<label class="fld"><span>চার্জ (৳, ইচ্ছা হলে)</span><input type="text" id="f-fee" class="num" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(v.fee||'')}"></label><p class="hint" style="margin:-4px 2px 0">চার্জ নিজে থেকে বসবে: বিকাশ→ক্যাশ হাজারে ১৮.৫০, নগদ→ক্যাশ হাজারে ১৫, ব্যাংক থেকে ১০ টাকা। চাইলে বদলাতে পারবেন। চার্জ শুধু যে ওয়ালেট থেকে পাঠাচ্ছেন সেখান থেকে কাটবে।</p>`:''}
   <label class="fld"><span>বিবরণ (ইচ্ছা হলে)</span><input type="text" id="f-desc" autocomplete="off" value="${esc(v.desc)}" placeholder="যেমন: বাজার, রিকশা ভাড়া"></label>
   <label class="fld"><span>তারিখ ${v.dateEdited?'':'(নিজে থেকে আজকের তারিখ বসবে)'}</span><input type="date" id="f-date" value="${esc(dateVal)}"></label>
   ${s.mode==='add'&&v.dateEdited?'<button type="button" class="btn sm" style="margin-top:8px" data-act="date-today">আজকের তারিখ ব্যবহার করুন</button>':''}
@@ -623,7 +629,7 @@ function saveSheet(){
   const date=v.dateEdited&&v.date?v.date:todayStr();
   const old=s.id?S.tx[s.id]:null;
   const rec={id:s.id||newId('t'),type:s.type,date,amount:amt,wallet:v.wallet,desc:v.desc.trim(),createdAt:old?old.createdAt:Date.now()};
-  if(isT)rec.to=v.to;else rec.cat=v.cat;
+  if(isT){rec.to=v.to;const fee=parseAmt(v.fee||'');rec.fee=fee>0?fee:0;}else rec.cat=v.cat;
   const l=lastW();if(s.type==='e')l.e=v.wallet;else if(s.type==='i')l.i=v.wallet;else{l.tt=v.to;}saveLast(l);
   putTx(rec);closeSheet();toast(s.mode==='edit'?'আপডেট হয়েছে':'সংরক্ষিত হয়েছে');
 }
@@ -648,7 +654,7 @@ async function exportXlsx(){
   const wRows=[['ওয়ালেট','শুরুর ব্যালেন্স','মোট আয়','মোট ব্যয়','ট্রান্সফার ইন','ট্রান্সফার আউট','বর্তমান ব্যালেন্স']];
   S.config.wallets.forEach(w=>{
     let i=0,e=0,ti=0,to=0;
-    live().forEach(t=>{if(t.type==='i'&&t.wallet===w.id)i+=t.amount;if(t.type==='e'&&t.wallet===w.id)e+=t.amount;if(t.type==='t'){if(t.to===w.id)ti+=t.amount;if(t.wallet===w.id)to+=t.amount;}});
+    live().forEach(t=>{if(t.type==='i'&&t.wallet===w.id)i+=t.amount;if(t.type==='e'&&t.wallet===w.id)e+=t.amount;if(t.type==='t'){if(t.to===w.id)ti+=t.amount;if(t.wallet===w.id)to+=t.amount+(+t.fee||0);}});
     wRows.push([w.name,+w.opening||0,i,e,ti,to,bal[w.id]]);
   });
   const D=d=>{const[y,m,dd]=d.split('-').map(Number);return new Date(Date.UTC(y,m-1,dd));};
@@ -658,7 +664,7 @@ async function exportXlsx(){
   X.utils.book_append_sheet(wb,mk(wRows.slice(1),wRows[0],[26,16,14,14,16,16,18]),'ওয়ালেট');
   X.utils.book_append_sheet(wb,mk(sorted.filter(t=>t.type==='i').map(t=>[D(t.date),t.desc||'',cName(t),wName(t.wallet),t.amount]),['তারিখ','বিবরণ','ক্যাটেগরি','যে ওয়ালেটে এসেছে','পরিমাণ'],[13,30,20,22,14]),'আয়');
   X.utils.book_append_sheet(wb,mk(sorted.filter(t=>t.type==='e').map(t=>[D(t.date),t.desc||'',cName(t),wName(t.wallet),t.amount]),['তারিখ','বিবরণ','ক্যাটেগরি','যে ওয়ালেট থেকে','পরিমাণ'],[13,30,20,22,14]),'ব্যয়');
-  X.utils.book_append_sheet(wb,mk(sorted.filter(t=>t.type==='t').map(t=>[D(t.date),wName(t.wallet),wName(t.to),t.amount,t.desc||'']),['তারিখ','যে ওয়ালেট থেকে','যে ওয়ালেটে','পরিমাণ','নোট'],[13,22,22,14,30]),'ট্রান্সফার');
+  X.utils.book_append_sheet(wb,mk(sorted.filter(t=>t.type==='t').map(t=>[D(t.date),wName(t.wallet),wName(t.to),t.amount,+t.fee||0,t.desc||'']),['তারিখ','যে ওয়ালেট থেকে','যে ওয়ালেটে','পরিমাণ','চার্জ','নোট'],[13,22,22,14,10,30]),'ট্রান্সফার');
   const out=X.write(wb,{bookType:'xlsx',type:'array',cellDates:true});
   await saveFile('hisab-'+stamp()+'.xlsx',new Blob([out],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
 }
@@ -688,7 +694,7 @@ document.addEventListener('click',e=>{
   if(d.cdel){const[k,id]=d.cdel.split(':');S.config[k]=S.config[k].filter(c=>c.id!==id);cfgChanged();render();return;}
   if(d.addc){const[k,p]=d.addc.split(':');const inp=$('#nc-'+k);const name=inp.value.trim();if(!name)return;S.config[k].push({id:newId(p),name});cfgChanged();render();return;}
   if(d.t&&SH){SH.type=d.t;if(!(d.t==='t')&&SH.v.cat){const l=d.t==='i'?S.config.incCats:S.config.expCats;if(!l.some(c=>c.id===SH.v.cat))SH.v.cat='';}
-    const l=lastW();if(d.t==='i'&&l.i&&SH.mode==='add')SH.v.wallet=l.i;if(d.t==='e'&&l.e&&SH.mode==='add')SH.v.wallet=l.e;SH.err='';drawSheet();return;}
+    const l=lastW();if(d.t==='i'&&l.i&&SH.mode==='add')SH.v.wallet=l.i;if(d.t==='e'&&l.e&&SH.mode==='add')SH.v.wallet=l.e;SH.err='';if(d.t==='t')applyAutoFee();drawSheet();return;}
   switch(d.act){
     case'add':openSheet();break;
     case'sh-close':closeSheet();break;
@@ -715,15 +721,16 @@ $('#bd').addEventListener('click',e=>{if(e.target.id==='bd')closeSheet();});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&SH)closeSheet();});
 $('#sheet').addEventListener('input',e=>{
   if(!SH)return;const id=e.target.id,v=SH.v;
-  if(id==='f-amt')v.amount=e.target.value;
+  if(id==='f-amt'){v.amount=e.target.value;applyAutoFee();}
   else if(id==='f-desc')v.desc=e.target.value;
+  else if(id==='f-fee'){v.fee=e.target.value;v.feeEdited=true;}
   else if(id==='f-date'){v.date=e.target.value;v.dateEdited=!!e.target.value;}
 });
 $('#sheet').addEventListener('change',e=>{
   if(!SH)return;const id=e.target.id,v=SH.v;
   if(id==='f-cat')v.cat=e.target.value;
-  else if(id==='f-wal')v.wallet=e.target.value;
-  else if(id==='f-to')v.to=e.target.value;
+  else if(id==='f-wal'){v.wallet=e.target.value;applyAutoFee();}
+  else if(id==='f-to'){v.to=e.target.value;applyAutoFee();}
   else if(id==='f-date'){v.date=e.target.value;v.dateEdited=!!e.target.value;drawSheet();}
 });
 $('#sheet').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT'&&e.target.type!=='date'){e.preventDefault();saveSheet();}});
