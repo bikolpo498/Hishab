@@ -211,6 +211,9 @@ tfoot td:first-child{background:var(--surface2)}
 .lc .lh{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
 .lc .lh b{font-weight:600}.lc small{display:block;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
 .lc .tr{height:7px;border-radius:6px;background:var(--surface3);margin:10px 0 4px;overflow:hidden}.lc .fl{height:100%;background:var(--accent);border-radius:6px}
+.ls{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:12px;text-align:left;margin-top:12px}
+.ls small{display:block;color:var(--muted);font-size:11.5px;line-height:1.25}.ls b{font:600 15px/1.3 var(--font-display)}
+.pf{margin-top:8px;padding-top:4px;border-top:1px solid var(--line)}
 .lc .sh-f{flex-wrap:wrap;margin-top:10px}.lc .sh-f .btn{flex:1 1 auto}
 .cmp{padding:6px 16px;margin-bottom:18px}
 .cmp .r{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;padding:10px 0;border-top:1px solid var(--line);align-items:baseline}
@@ -269,6 +272,9 @@ const live=()=>Object.values(S.tx).filter(t=>t&&!t.deleted);
 const byDate=(a,b)=>a.date<b.date?1:a.date>b.date?-1:(b.createdAt||0)-(a.createdAt||0);
 const wName=id=>{const w=S.config.wallets.find(w=>w.id===id);return w?w.name:'(মোছা ওয়ালেট)';};
 const cName=t=>{const l=t.type==='i'?S.config.incCats:S.config.expCats;const c=l.find(c=>c.id===t.cat);return c?c.name:'(মোছা ক্যাটেগরি)';};
+const loanPaid=l=>(+l.paid||0)+(l.events||[]).reduce((x,e)=>x+(+e.amount||0),0);
+const loanRem=l=>l.done?0:Math.max(0,(+l.amount||0)-loanPaid(l));
+function loanFlow(wid){let n=0;S.config.loans.forEach(l=>{const g=l.dir==='give'?1:-1;if(l.wallet===wid)n-=g*l.amount;(l.events||[]).forEach(e=>{if(e.wallet===wid)n+=g*e.amount;});});return n;}
 function balances(){
   const b={},tot={};
   S.config.wallets.forEach(w=>{b[w.id]=+w.opening||0;});
@@ -277,9 +283,10 @@ function balances(){
     else if(t.type==='e'&&t.wallet in b)b[t.wallet]-=t.amount;
     else if(t.type==='t'){if(t.wallet in b)b[t.wallet]-=t.amount+(+t.fee||0);if(t.to in b)b[t.to]+=t.amount;}
   });
+  S.config.wallets.forEach(w=>{b[w.id]+=loanFlow(w.id);});
   return b;
 }
-function monthStats(ym){let i=0,e=0;live().forEach(t=>{if(t.date.startsWith(ym)){if(t.type==='i')i+=t.amount;else if(t.type==='e')e+=t.amount;}});return{i,e};}
+function monthStats(ym){let i=0,e=0;live().forEach(t=>{if(t.date.startsWith(ym)){if(t.type==='i')i+=t.amount;else if(t.type==='e')e+=t.amount;}});S.config.loans.forEach(l=>{if(l.writtenOff>0&&String(l.woDate||'').startsWith(ym))e+=l.writtenOff;});return{i,e};}
 function yearData(y){
   const inc=Array(12).fill(0),exp=Array(12).fill(0),cat={};
   S.config.expCats.forEach(c=>{cat[c.id]=Array(12).fill(0);});
@@ -288,6 +295,7 @@ function yearData(y){
     if(t.type==='i')inc[m]+=t.amount;
     else if(t.type==='e'){exp[m]+=t.amount;if(cat[t.cat])cat[t.cat][m]+=t.amount;}
   });
+  S.config.loans.forEach(l=>{if(l.writtenOff>0&&+String(l.woDate||'').slice(0,4)===y)exp[+l.woDate.slice(5,7)-1]+=l.writtenOff;});
   return{inc,exp,cat};
 }
 const sum=a=>a.reduce((x,y)=>x+y,0);
@@ -504,7 +512,7 @@ function toast(msg){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTi
 
 /* ---------- ui ---------- */
 const now0=new Date();
-const ui={tab:'home',ym:now0.getFullYear()+'-'+pad(now0.getMonth()+1),year:now0.getFullYear(),ftype:'all',fwal:'all',restore:null,restoreMsg:''};
+const ui={tab:'home',ym:now0.getFullYear()+'-'+pad(now0.getMonth()+1),year:now0.getFullYear(),ftype:'all',fwal:'all',restore:null,restoreMsg:'',payFor:null};
 const IC={
   home:'<path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   led:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
@@ -566,7 +574,7 @@ function viewHome(){
     <div class="io"><div><span>আয়</span><b class="pos num">${money(ms.i)}</b></div><div><span>ব্যয়</span><b class="neg num">${money(ms.e)}</b></div><div><span>বাকি</span><b class="num ${ms.i-ms.e<0?'neg':'pos'}">${money(ms.i-ms.e)}</b></div></div></section>`;
   if(!all.length)h+=`<section class="card empty" style="margin-top:16px"><b>শুরু করুন</b>দুটি ধাপে হিসাব চালু হবে।<ol><li>সেটিংসে গিয়ে প্রতিটি ওয়ালেটের নাম ও আজকের ব্যালেন্স দিন।</li><li>নিচের লাল + বোতামে চেপে প্রথম আয় বা ব্যয় লিখুন।</li></ol></section>`;
   h+=`<div class="sec"><span>আমার ওয়ালেট</span></div><div class="wal">`+S.config.wallets.map(w=>`<div class="wchip" style="--h:${wHue(w.id)}">${svg('wal')}<div><b>${esc(w.name)}</b><span class="num ${bal[w.id]<0?'neg':''}">${money(bal[w.id])}</span></div></div>`).join('')+`</div>`;
-  h+=dueBlock()+quickBlock()+budgetBlock();
+  h+=loanSummary()+dueBlock()+quickBlock()+budgetBlock();
   if(all.length)h+=`<div class="sec"><span>সাম্প্রতিক লেনদেন</span><button data-tab="led">সব দেখুন</button></div><ul class="cards">${all.slice(0,6).map(txRow).join('')}</ul>`;
   h+=`<div class="sec"><span>দ্রুত কাজ</span></div><div class="sg">
     <button data-act="bk-json"><span class="si a1">${svg('dl')}</span><span><b>ব্যাকআপ</b><small>.json ফাইল</small></span></button>
@@ -614,7 +622,7 @@ function viewReport(){
   h+=`</tbody><tfoot><tr><td>মোট</td>${S.config.expCats.map(c=>`<td class="num">${money(sum(d.cat[c.id]||[]))}</td>`).join('')}<td class="num">${money(tE)}</td></tr></tfoot></table></div>`;
   return h;
 }
-const used=id=>live().some(t=>t.wallet===id||t.to===id||t.cat===id);
+const used=id=>live().some(t=>t.wallet===id||t.to===id||t.cat===id)||S.config.loans.some(l=>l.wallet===id||(l.events||[]).some(e=>e.wallet===id));
 function viewSettings(){
   const c=S.config;
   const bal=balances();
@@ -721,20 +729,21 @@ function loadXLSX(){
 async function exportXlsx(){
   let X;try{X=await loadXLSX();}catch(e){toast('এক্সেল তৈরির টুল লোড হয়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।');return;}
   const bal=balances();const wb=X.utils.book_new();
-  const wRows=[['ওয়ালেট','শুরুর ব্যালেন্স','মোট আয়','মোট ব্যয়','ট্রান্সফার ইন','ট্রান্সফার আউট','বর্তমান ব্যালেন্স']];
+  const wRows=[['ওয়ালেট','শুরুর ব্যালেন্স','মোট আয়','মোট ব্যয়','ট্রান্সফার ইন','ট্রান্সফার আউট','ধার (নেট)','বর্তমান ব্যালেন্স']];
   S.config.wallets.forEach(w=>{
     let i=0,e=0,ti=0,to=0;
     live().forEach(t=>{if(t.type==='i'&&t.wallet===w.id)i+=t.amount;if(t.type==='e'&&t.wallet===w.id)e+=t.amount;if(t.type==='t'){if(t.to===w.id)ti+=t.amount;if(t.wallet===w.id)to+=t.amount+(+t.fee||0);}});
-    wRows.push([w.name,+w.opening||0,i,e,ti,to,bal[w.id]]);
+    wRows.push([w.name,+w.opening||0,i,e,ti,to,loanFlow(w.id),bal[w.id]]);
   });
   const D=d=>{const[y,m,dd]=d.split('-').map(Number);return new Date(Date.UTC(y,m-1,dd));};
   const mk=(rows,head,widths)=>{const ws=X.utils.aoa_to_sheet([head].concat(rows),{cellDates:true});ws['!cols']=widths.map(w=>({wch:w}));
     Object.keys(ws).forEach(k=>{const c=ws[k];if(c&&c.t==='d')c.z='dd/mm/yyyy';});return ws;};
   const sorted=live().sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:(a.createdAt||0)-(b.createdAt||0));
-  X.utils.book_append_sheet(wb,mk(wRows.slice(1),wRows[0],[26,16,14,14,16,16,18]),'ওয়ালেট');
+  X.utils.book_append_sheet(wb,mk(wRows.slice(1),wRows[0],[26,16,14,14,16,16,14,18]),'ওয়ালেট');
   X.utils.book_append_sheet(wb,mk(sorted.filter(t=>t.type==='i').map(t=>[D(t.date),t.desc||'',cName(t),wName(t.wallet),t.amount]),['তারিখ','বিবরণ','ক্যাটেগরি','যে ওয়ালেটে এসেছে','পরিমাণ'],[13,30,20,22,14]),'আয়');
   X.utils.book_append_sheet(wb,mk(sorted.filter(t=>t.type==='e').map(t=>[D(t.date),t.desc||'',cName(t),wName(t.wallet),t.amount]),['তারিখ','বিবরণ','ক্যাটেগরি','যে ওয়ালেট থেকে','পরিমাণ'],[13,30,20,22,14]),'ব্যয়');
   X.utils.book_append_sheet(wb,mk(sorted.filter(t=>t.type==='t').map(t=>[D(t.date),wName(t.wallet),wName(t.to),t.amount,+t.fee||0,t.desc||'']),['তারিখ','যে ওয়ালেট থেকে','যে ওয়ালেটে','পরিমাণ','চার্জ','নোট'],[13,22,22,14,10,30]),'ট্রান্সফার');
+  X.utils.book_append_sheet(wb,mk(S.config.loans.map(l=>[l.who,l.dir==='give'?'দিয়েছি':'নিয়েছি',l.date?D(l.date):'',l.wallet?wName(l.wallet):'-',l.amount,loanPaid(l),l.writtenOff||0,loanRem(l),l.done?'শেষ':'চলমান',l.note||'']),['নাম','ধরন','তারিখ','ওয়ালেট','মোট','ফেরত/শোধ','অনাদায়ী','বাকি','অবস্থা','নোট'],[22,10,13,22,14,14,12,14,10,26]),'ধার');
   const out=X.write(wb,{bookType:'xlsx',type:'array',cellDates:true});
   await saveFile('hisab-'+stamp()+'.xlsx',new Blob([out],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
 }
@@ -792,18 +801,27 @@ function yearCharts(Y,d){
     h+=`<div class="sec"><span>ক্যাটেগরি অনুযায়ী ব্যয় (${Y})</span></div><div class="card donut"><svg viewBox="0 0 42 42" role="img" aria-label="ক্যাটেগরি অনুযায়ী ব্যয়ের চার্ট"><circle cx="21" cy="21" r="15.9155" fill="none" stroke="#182A21" stroke-width="6"/>${arcs}<text x="21" y="22.5" text-anchor="middle" font-size="4.6" fill="#ECF5F0" font-weight="700">${money(tot).replace('৳','৳')}</text></svg><ul class="leg">${items.map(x=>`<li><i style="background:hsl(${catVis(x.c).h} 70% 58%)"></i><span>${esc(x.c.name)}</span><span class="num">${Math.round(x.v/tot*100)}%</span></li>`).join('')}</ul></div>`;}
   return h;
 }
+function loanSummary(){
+  const act=S.config.loans.filter(l=>!l.done);if(!act.length)return'';
+  const get=sum(act.filter(l=>l.dir==='give').map(loanRem)),owe=sum(act.filter(l=>l.dir==='take').map(loanRem));
+  const tot=sum(Object.values(balances()));
+  return `<button class="card ls" data-tab="loan"><span><small>মানুষের কাছে পাওনা</small><b class="pos num">${money(get)}</b></span><span><small>আমার দেনা</small><b class="neg num">${money(owe)}</b></span><span><small>ওয়ালেট + পাওনা − দেনা</small><b class="num">${money(tot+get-owe)}</b></span></button>`;
+}
 function viewLoans(){
-  const rem=l=>Math.max(0,l.amount-(l.paid||0));
   const L=S.config.loans.slice().sort((a,b)=>(!!a.done-!!b.done)||(a.date<b.date?1:-1));const act=L.filter(l=>!l.done),done=L.filter(l=>l.done);
-  const get=sum(act.filter(l=>l.dir==='give').map(rem)),owe=sum(act.filter(l=>l.dir==='take').map(rem));
-  const card=l=>{const give=l.dir==='give',r=rem(l),p=l.amount>0?(l.paid||0)/l.amount*100:0;
-    return `<div class="card lc"><div class="lh"><div><b>${esc(l.who)}</b><small>${give?'আমি পাব':'আমি দেব'} · ${fmtDate(l.date)}${l.note?' · '+esc(l.note):''}</small></div><b class="num ${give?'pos':'neg'}">${l.done?'✔ শোধ':money(r)}</b></div><div class="tr"><div class="fl" style="width:${Math.min(100,p)}%"></div></div><small>মোট ${money(l.amount)} · শোধ ${money(l.paid||0)}</small><div class="sh-f">${l.done?'':`<button class="btn sm" data-lpay="${esc(l.id)}">আংশিক শোধ</button><button class="btn sm pri" data-ldone="${esc(l.id)}">সম্পূর্ণ শোধ</button>`}<button class="btn sm dng" data-ldel="${esc(l.id)}">মুছুন</button></div></div>`;};
+  const get=sum(act.filter(l=>l.dir==='give').map(loanRem)),owe=sum(act.filter(l=>l.dir==='take').map(loanRem));
+  const lw=lastW().l||(S.config.wallets[0]||{}).id||'';
+  const card=l=>{const give=l.dir==='give',r=loanRem(l),pd=loanPaid(l),p=l.amount>0?pd/l.amount*100:0,legacy=!l.wallet;
+    const evs=(l.events||[]).map(e=>`<small>${e.date.split('-').reverse().join('/')} · ${give?'ফেরত পেয়েছি':'শোধ করেছি'} ${money(e.amount)}${e.wallet?' · '+esc(wName(e.wallet)):''}</small>`).join('');
+    const form=ui.payFor===l.id?`<div class="pf"><div class="two"><label class="fld"><span>${give?'কত ফেরত পেলেন (৳)':'কত শোধ করলেন (৳)'}</span><input type="text" id="lp-amt" inputmode="decimal" value="${esc(r)}"></label><label class="fld"><span>${give?'কোন ওয়ালেটে এল':'কোন ওয়ালেট থেকে দিলেন'}</span><select id="lp-wal">${opts(S.config.wallets,l.wallet||lw,'')}${legacy?'<option value="">ওয়ালেটে প্রভাব নেই</option>':''}</select></label></div><label class="fld"><span>তারিখ</span><input type="date" id="lp-date" value="${todayStr()}"></label><div class="sh-f"><button class="btn sm pri" data-lsave="${esc(l.id)}">সংরক্ষণ</button><button class="btn sm" data-lcancel="1">বাতিল</button></div></div>`:'';
+    return `<div class="card lc"><div class="lh"><div><b>${esc(l.who)}</b><small>${give?'আমি দিয়েছি':'আমি নিয়েছি'} · ${fmtDate(l.date)}${l.wallet?' · '+esc(wName(l.wallet)):''}${l.note?' · '+esc(l.note):''}</small></div><b class="num ${give?'pos':'neg'}">${l.done?'✔ শেষ':money(r)}</b></div><div class="tr"><div class="fl" style="width:${Math.min(100,p)}%"></div></div><small>মোট ${money(l.amount)} · ${give?'ফেরত':'শোধ'} ${money(pd)}${l.writtenOff>0?' · অনাদায়ী '+money(l.writtenOff)+' (ব্যয় হিসেবে ধরা)':''}</small>${legacy?'<small>পুরোনো এন্ট্রি, ওয়ালেটের সঙ্গে যুক্ত নয়</small>':''}${evs}${form}<div class="sh-f">${l.done||ui.payFor===l.id?'':`<button class="btn sm pri" data-lform="${esc(l.id)}">${give?'ফেরত পেলাম':'শোধ করলাম'}</button>${give?`<button class="btn sm" data-lwo="${esc(l.id)}">অনাদায়ী</button>`:''}`}<button class="btn sm dng" data-ldel="${esc(l.id)}">মুছুন</button></div></div>`;};
   let h=`<button class="btn sm" data-tab="home">← হোম</button><div class="summ" style="margin-top:12px;grid-template-columns:1fr 1fr"><div class="card"><small>আমি পাব</small><b class="pos num">${money(get)}</b></div><div class="card"><small>আমি দেব</small><b class="neg num">${money(owe)}</b></div></div>
   <div class="sec"><span>নতুন যোগ করুন</span></div><div class="card set"><label class="fld"><span>কার সাথে</span><input type="text" id="l-who" autocomplete="off" placeholder="নাম"></label>
-  <div class="two"><label class="fld"><span>ধরন</span><select id="l-dir"><option value="give">আমি দিয়েছি (পাব)</option><option value="take">আমি নিয়েছি (দেব)</option></select></label><label class="fld"><span>পরিমাণ (৳)</span><input type="text" id="l-amt" inputmode="decimal" autocomplete="off" placeholder="0"></label></div>
-  <label class="fld"><span>নোট (ইচ্ছা হলে)</span><input type="text" id="l-note" autocomplete="off"></label><button class="btn pri" style="margin-top:12px;width:100%" data-act="addloan">যোগ করুন</button><p class="hint">এটা আলাদা নোটবুক। ওয়ালেটের ব্যালেন্সে কোনো পরিবর্তন হয় না।</p></div>`;
+  <div class="two"><label class="fld"><span>ধরন</span><select id="l-dir"><option value="give">আমি ধার দিয়েছি</option><option value="take">আমি ধার নিয়েছি</option></select></label><label class="fld"><span>পরিমাণ (৳)</span><input type="text" id="l-amt" inputmode="decimal" autocomplete="off" placeholder="0"></label></div>
+  <div class="two"><label class="fld"><span>ওয়ালেট (দিলে যেখান থেকে, নিলে যেখানে এল)</span><select id="l-wal">${opts(S.config.wallets,lw,'')}</select></label><label class="fld"><span>তারিখ</span><input type="date" id="l-date" value="${todayStr()}"></label></div>
+  <label class="fld"><span>নোট (ইচ্ছা হলে)</span><input type="text" id="l-note" autocomplete="off"></label><button class="btn pri" style="margin-top:12px;width:100%" data-act="addloan">যোগ করুন</button><p class="hint">ধার দিলে সেই ওয়ালেট থেকে টাকা কমবে, নিলে বাড়বে। এটা আয় বা ব্যয় হিসেবে ধরা হয় না। মুছে দিলে ওয়ালেটের হিসাবও আগের অবস্থায় ফিরবে।</p></div>`;
   h+=`<div class="sec"><span>চলমান</span></div>`+(act.length?act.map(card).join(''):`<div class="card empty">কোনো ধার বা পাওনা নেই।</div>`);
-  if(done.length)h+=`<div class="sec"><span>শোধ হয়েছে</span></div>`+done.map(card).join('');
+  if(done.length)h+=`<div class="sec"><span>শেষ হয়েছে</span></div>`+done.map(card).join('');
   return h;
 }
 function settingsExtra(){
@@ -836,9 +854,14 @@ document.addEventListener('click',e=>{
   if(d.recdel){S.config.recurring=S.config.recurring.filter(x=>x.id!==d.recdel);cfgChanged();render();return;}
   if(d.qdel){S.config.quick=S.config.quick.filter(x=>x.id!==d.qdel);cfgChanged();render();return;}
   if(d.q){const q=S.config.quick.find(x=>x.id===d.q);if(q){openSheet();SH.type=q.type;const l=q.type==='i'?S.config.incCats:S.config.expCats;Object.assign(SH.v,{amount:q.amount>0?String(q.amount):'',cat:l.some(c=>c.id===q.cat)?q.cat:'',wallet:S.config.wallets.some(w=>w.id===q.wallet)?q.wallet:SH.v.wallet,desc:q.desc||''});drawSheet();}return;}
-  if(d.lpay){const l=S.config.loans.find(x=>x.id===d.lpay);if(l){const a=parseAmt(prompt('কত টাকা শোধ হলো?','')||'');if(a>0){l.paid=Math.min(l.amount,(l.paid||0)+a);if(l.paid>=l.amount)l.done=true;cfgChanged();render();}}return;}
-  if(d.ldone){const l=S.config.loans.find(x=>x.id===d.ldone);if(l){l.paid=l.amount;l.done=true;cfgChanged();render();}return;}
-  if(d.ldel){if(confirm('এটি মুছে ফেলবেন?')){S.config.loans=S.config.loans.filter(x=>x.id!==d.ldel);cfgChanged();render();}return;}
+  if(d.lform){ui.payFor=d.lform;render();return;}
+  if(d.lcancel){ui.payFor=null;render();return;}
+  if(d.lsave){const l=S.config.loans.find(x=>x.id===d.lsave);if(l){const a=parseAmt($('#lp-amt').value),w=$('#lp-wal').value,dt=$('#lp-date').value||todayStr();
+    if(!(a>0)){toast('পরিমাণ লিখুন');return;}if(a>loanRem(l)+0.001){toast('বাকির চেয়ে বেশি লেখা যাবে না ('+money(loanRem(l))+')');return;}
+    l.events=(l.events||[]).concat([{id:newId('e'),date:dt,amount:a,wallet:w}]);if(w){const o=lastW();o.l=w;saveLast(o);}
+    if(loanRem(l)<=0.001)l.done=true;ui.payFor=null;cfgChanged();render();toast('সংরক্ষিত');}return;}
+  if(d.lwo){const l=S.config.loans.find(x=>x.id===d.lwo);if(l){const r=loanRem(l);if(r>0&&confirm('বাকি '+money(r)+' অনাদায়ী ধরবেন? এটা এ মাসের ব্যয় হিসেবে গণ্য হবে।')){l.writtenOff=r;l.woDate=todayStr();l.done=true;cfgChanged();render();}}return;}
+  if(d.ldel){if(confirm('এটি মুছে ফেলবেন? ওয়ালেটের ব্যালেন্স আগের অবস্থায় ফিরবে।')){S.config.loans=S.config.loans.filter(x=>x.id!==d.ldel);if(ui.payFor===d.ldel)ui.payFor=null;cfgChanged();render();}return;}
   if(d.pcat&&SH){SH.v.cat=d.pcat;document.querySelectorAll('.cg').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.pcat===d.pcat)));const er=$('#f-err');if(er)er.textContent='';SH.err='';return;}
   if(d.t&&SH){SH.type=d.t;if(!(d.t==='t')&&SH.v.cat){const l=d.t==='i'?S.config.incCats:S.config.expCats;if(!l.some(c=>c.id===SH.v.cat))SH.v.cat='';}
     const l=lastW();if(d.t==='i'&&l.i&&SH.mode==='add')SH.v.wallet=l.i;if(d.t==='e'&&l.e&&SH.mode==='add')SH.v.wallet=l.e;SH.err='';if(d.t==='t')applyAutoFee();drawSheet();return;}
@@ -846,7 +869,7 @@ document.addEventListener('click',e=>{
     case'add':openSheet();break;
     case'mkquick':{const v=SH.v;if(!v.cat||!v.wallet){toast('আগে ক্যাটেগরি ও ওয়ালেট বেছে নিন');break;}if(S.config.quick.length>=10){toast('সর্বোচ্চ ১০টি শর্টকাট রাখা যায়');break;}S.config.quick.push({id:newId('q'),type:SH.type,amount:parseAmt(v.amount),cat:v.cat,wallet:v.wallet,desc:v.desc.trim()});cfgChanged();toast('শর্টকাট হোমে যোগ হয়েছে');break;}
     case'addrec':{const name=$('#r-name').value.trim(),amt=parseAmt($('#r-amt').value),day=+$('#r-day').value,cat=$('#r-cat').value,wal=$('#r-wal').value;if(!name||!(amt>0)||!cat||!wal){toast('নাম, পরিমাণ, ক্যাটেগরি ও ওয়ালেট দিন');break;}S.config.recurring.push({id:newId('r'),name,amount:amt,day,cat,wallet:wal,type:typeOfCat(cat),last:day<new Date().getDate()?curYM():''});cfgChanged();render();toast('যোগ হয়েছে');break;}
-    case'addloan':{const who=$('#l-who').value.trim(),amt=parseAmt($('#l-amt').value);if(!who||!(amt>0)){toast('নাম ও পরিমাণ দিন');break;}S.config.loans.push({id:newId('l'),who,dir:$('#l-dir').value,amount:amt,paid:0,date:todayStr(),note:$('#l-note').value.trim(),done:false});cfgChanged();render();break;}
+    case'addloan':{const who=$('#l-who').value.trim(),amt=parseAmt($('#l-amt').value),w=$('#l-wal').value;if(!who||!(amt>0)||!w){toast('নাম, পরিমাণ ও ওয়ালেট দিন');break;}const o=lastW();o.l=w;saveLast(o);S.config.loans.push({id:newId('l'),who,dir:$('#l-dir').value,amount:amt,wallet:w,date:$('#l-date').value||todayStr(),note:$('#l-note').value.trim(),events:[],done:false});cfgChanged();render();break;}
     case'sh-close':closeSheet();break;
     case'sh-save':saveSheet();break;
     case'date-today':SH.v.dateEdited=false;SH.v.date=todayStr();drawSheet();break;
