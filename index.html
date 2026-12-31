@@ -224,6 +224,52 @@ tfoot td:first-child{background:var(--surface2)}
 .leg i{width:12px;height:12px;border-radius:4px}
 .donut{display:grid;grid-template-columns:150px minmax(0,1fr);gap:14px;align-items:center;padding:14px}
 @media (max-width:420px){.donut{grid-template-columns:1fr}}
+
+/* ===== Glass + ambient background ===== */
+:root{--gl:rgba(255,255,255,.045);--gl2:rgba(255,255,255,.07);--gl-line:rgba(255,255,255,.11);--gl-hi:inset 0 1px 0 rgba(255,255,255,.09);--blur:blur(16px) saturate(140%)}
+body{background:#000}
+body::before{content:"";position:fixed;inset:-25%;z-index:0;pointer-events:none;
+  background:
+   radial-gradient(640px 520px at 14% 10%,rgba(43,214,123,.30),transparent 62%),
+   radial-gradient(560px 500px at 88% 32%,rgba(64,140,255,.22),transparent 64%),
+   radial-gradient(600px 540px at 18% 74%,rgba(150,84,255,.18),transparent 64%),
+   radial-gradient(520px 480px at 92% 94%,rgba(255,107,99,.13),transparent 62%);
+  animation:amb 38s ease-in-out infinite alternate;will-change:transform}
+@keyframes amb{from{transform:translate3d(-2%,-1%,0) scale(1)}to{transform:translate3d(3%,2.5%,0) scale(1.08)}}
+@media (prefers-reduced-motion:reduce){body::before{animation:none}}
+.app{position:relative;z-index:1}
+.card,.tx,.sg button,.qk,.cg,.iconbtn,.chips,.sync,.summ div,.wchip,.ls{
+  -webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);box-shadow:var(--gl-hi)}
+.card,.sg button,.iconbtn,.chips,.sync,.ls{background:var(--gl);border-color:var(--gl-line)}
+.tx{background:var(--gl);border-color:var(--gl-line)}
+.t-i{border-color:rgba(43,214,123,.24)!important;background:linear-gradient(90deg,rgba(43,214,123,.07),var(--gl) 60%)}
+.t-e{border-color:rgba(255,107,99,.22)!important;background:linear-gradient(90deg,rgba(255,107,99,.07),var(--gl) 60%)}
+.t-t{border-color:rgba(98,181,255,.24)!important;background:linear-gradient(90deg,rgba(98,181,255,.07),var(--gl) 60%)}
+.wchip{background:hsl(var(--h,150) 60% 30% / .20);border-color:hsl(var(--h,150) 70% 60% / .25)}
+.qk{background:hsl(var(--h) 60% 30% / .18);border-color:hsl(var(--h) 70% 60% / .25)}
+.cg{background:var(--gl);border-color:var(--gl-line)}
+.cg[aria-pressed="true"]{background:hsl(var(--h) 60% 35% / .25);border-color:hsl(var(--h) 85% 62%)}
+.summ div:nth-child(1){background:rgba(43,214,123,.10);border-color:rgba(43,214,123,.25)}
+.summ div:nth-child(2){background:rgba(255,107,99,.10);border-color:rgba(255,107,99,.25)}
+.hero2{background:linear-gradient(145deg,rgba(43,214,123,.30),rgba(11,47,32,.50) 55%,rgba(20,90,70,.30));border-color:rgba(120,255,190,.28);
+  -webkit-backdrop-filter:blur(20px) saturate(150%);backdrop-filter:blur(20px) saturate(150%);box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 10px 40px rgba(0,0,0,.35)}
+.dc{background:rgba(245,165,36,.08);border-color:rgba(245,165,36,.28)}
+.pill{background:rgba(10,36,26,.55);border-color:rgba(255,255,255,.12);-webkit-backdrop-filter:blur(22px) saturate(160%);backdrop-filter:blur(22px) saturate(160%);box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 8px 30px rgba(0,0,0,.45)}
+.pill button[aria-current="page"]{background:rgba(0,0,0,.62);box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
+.add{box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 8px 26px rgba(238,69,64,.45)}
+.sheet{background:rgba(8,14,11,.78);border-color:rgba(255,255,255,.12);-webkit-backdrop-filter:blur(26px) saturate(150%);backdrop-filter:blur(26px) saturate(150%);box-shadow:inset 0 1px 0 rgba(255,255,255,.10)}
+.bd{-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+.seg{background:var(--gl);border-color:var(--gl-line)}
+select,input[type=text],input[type=date],input[type=number]{background:rgba(255,255,255,.055);border-color:rgba(255,255,255,.12)}
+.btn{background:var(--gl2);border-color:var(--gl-line)}
+.btn.pri{background:var(--accent);border-color:var(--accent)}
+.btn.dng{background:none}
+.scroll.card th,.scroll.card td:first-child,.scroll.card th:first-child{background:rgba(14,24,19,.94)}
+.scroll.card tfoot td,.scroll.card tfoot td:first-child{background:rgba(22,38,30,.96)}
+.toast{background:rgba(236,245,240,.92);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  .card,.tx,.sg button,.cg,.iconbtn,.chips,.sync,.ls{background:rgba(14,24,19,.92)}.sheet{background:#070D0A}.pill{background:#0B2A1D}
+}
 </style>
 </head>
 <body>
